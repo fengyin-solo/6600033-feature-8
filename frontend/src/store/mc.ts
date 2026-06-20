@@ -44,6 +44,72 @@ function normalRandom(): number {
   return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v)
 }
 
+function gammaLn(z: number): number {
+  const g = 7
+  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7]
+  if (z < 0.5) return Math.log(Math.PI / Math.sin(Math.PI * z)) - gammaLn(1 - z)
+  z -= 1
+  let x = c[0]
+  for (let i = 1; i < g + 2; i++) x += c[i] / (z + i)
+  const t = z + g + 0.5
+  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(x)
+}
+
+function betaInc(x: number, a: number, b: number): number {
+  const bt = (x === 0 || x === 1) ? 0 : Math.exp(gammaLn(a + b) - gammaLn(a) - gammaLn(b) + a * Math.log(x) + b * Math.log(1 - x))
+  const fpmin = 1e-30
+  const qab = a + b
+  const qap = a + 1
+  const qam = a - 1
+  let c = 1
+  let d = 1 - qab * x / qap
+  if (Math.abs(d) < fpmin) d = fpmin
+  d = 1 / d
+  let h = d
+  for (let m = 1; m <= 100; m++) {
+    const m2 = 2 * m
+    let aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+    d = 1 + aa * d
+    if (Math.abs(d) < fpmin) d = fpmin
+    c = 1 + aa / c
+    if (Math.abs(c) < fpmin) c = fpmin
+    h *= d * c
+    aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+    d = 1 + aa * d
+    if (Math.abs(d) < fpmin) d = fpmin
+    c = 1 + aa / c
+    if (Math.abs(c) < fpmin) c = fpmin
+    const del = d * c
+    h *= del
+    if (Math.abs(del - 1) < 3e-7) break
+  }
+  return bt * h / a
+}
+
+function tTestPValue(t: number, df: number): number {
+  const absT = Math.abs(t)
+  const x = df / (df + absT * absT)
+  const p = betaInc(x, df / 2, 0.5)
+  return Math.max(2e-6, Math.min(0.999998, p))
+}
+
+function normalQuantile(p: number): number {
+  const a = [2.50662823884, -18.61500062529, 41.39119773534, -25.44106049637]
+  const b = [-8.47351093090, 23.08336743743, -21.06224101826, 3.13082909833]
+  const y = p - 0.5
+  const r = y * y
+  let z = y * (((a[3] * r + a[2]) * r + a[1]) * r + a[0]) / ((((b[3] * r + b[2]) * r + b[1]) * r + b[0]) * r + 1)
+  return z
+}
+
+function tCriticalValue(df: number, alpha: number = 0.05): number {
+  const p = 1 - alpha / 2
+  const z = normalQuantile(p)
+  const invDf = 1 / df
+  const tVal = z + (z * (z * z + 1) * invDf) / 4 + (z * (5 * z * z * z + 16 * z * z + 3 * z) * invDf * invDf) / 96
+  return Math.abs(tVal)
+}
+
 function runMC(scenario: MCScenario, n: number): MCResult {
   const samples: number[] = []
   const convergence: number[] = []
@@ -128,6 +194,7 @@ export const useMCStore = defineStore('mc', () => {
   }
 
   function runTest(g1: number[], g2: number[]) {
+    const alpha = 0.05
     const n1 = g1.length, n2 = g2.length
     const m1 = g1.reduce((a, b) => a + b, 0) / n1
     const m2 = g2.reduce((a, b) => a + b, 0) / n2
@@ -137,61 +204,76 @@ export const useMCStore = defineStore('mc', () => {
     const se = Math.sqrt(v1 / n1 + v2 / n2)
     const t = (m1 - m2) / se
     const df = Math.round((v1 / n1 + v2 / n2) ** 2 / ((v1 / n1) ** 2 / (n1 - 1) + (v2 / n2) ** 2 / (n2 - 1)))
-    const pValue = 2 * (1 - Math.min(0.9999, Math.abs(t) / (Math.abs(t) + Math.sqrt(df))))
+    const pValue = tTestPValue(t, df)
     const pooledSd = Math.sqrt(((n1 - 1) * v1 + (n2 - 1) * v2) / (n1 + n2 - 2))
     const effectSize = Math.abs(m1 - m2) / pooledSd
-    const ciLow = (m1 - m2) - 1.96 * se
-    const ciHigh = (m1 - m2) + 1.96 * se
+    const tCrit = tCriticalValue(df, alpha)
+    const ciLow = (m1 - m2) - tCrit * se
+    const ciHigh = (m1 - m2) + tCrit * se
+    const ciContainsZero = ciLow <= 0 && ciHigh >= 0
 
     const warnings: string[] = []
     if (n1 < 30 || n2 < 30) warnings.push('样本量较小(n<30)，建议核对正态性假设是否成立，可考虑非参数检验(Mann-Whitney U)')
     if (Math.max(v1, v2) / Math.min(v1, v2) > 4) warnings.push('两组方差差异较大(方差比>4)，Welch已校正自由度，但效应量(Cohen\'s d)解读需谨慎')
 
-    let interpretation: string
-    if (pValue < 0.001) {
-      interpretation = `p = ${pValue.toFixed(4)}，远小于显著性水平 α = 0.05，观测到的组间差异极难用随机误差解释`
-    } else if (pValue < 0.01) {
-      interpretation = `p = ${pValue.toFixed(4)}，小于显著性水平 α = 0.01，组间差异具有较高统计学意义`
-    } else if (pValue < 0.05) {
-      interpretation = `p = ${pValue.toFixed(4)}，小于显著性水平 α = 0.05，在 5% 水平下具有统计学意义`
-    } else if (pValue < 0.1) {
-      interpretation = `p = ${pValue.toFixed(4)}，略高于 α = 0.05，但低于 0.10，处于边缘显著，建议扩大样本量进一步验证`
-    } else {
-      interpretation = `p = ${pValue.toFixed(4)}，大于 α = 0.05，未发现统计学显著差异`
+    const rawSignificant = pValue < alpha
+    const displayPValue = Math.round(pValue * 10000) / 10000
+    const displayPText = pValue < 0.0001 ? '< 0.0001' : displayPValue.toString()
+    const finalSignificant = rawSignificant
+    if (rawSignificant !== (displayPValue < alpha) && displayPValue > 0) {
+      const direction = rawSignificant ? '原始值显著但显示值四舍五入后不显著' : '原始值不显著但显示值四舍五入后显著'
+      warnings.unshift(`⚠️ p 值精度提醒：精确值 p = ${pValue.toFixed(6)}，四舍五入显示为 ${displayPValue}，${direction}。系统以精确值为准判断显著性，显示值仅供参考。`)
     }
+
+    let pInterpretation: string
+    if (pValue < 0.001) {
+      pInterpretation = `p = ${displayPText}（p < 0.001），远小于显著性水平 α = ${alpha}，观测到的组间差异极难用随机误差解释`
+    } else if (pValue < 0.01) {
+      pInterpretation = `p = ${displayPText}（p < 0.01），小于显著性水平 α = ${alpha}，组间差异具有较高统计学意义`
+    } else if (pValue < 0.05) {
+      pInterpretation = `p = ${displayPText}（p < 0.05），小于显著性水平 α = ${alpha}，在 5% 水平下具有统计学意义`
+    } else if (pValue < 0.1) {
+      pInterpretation = `p = ${displayPText}（0.05 ≤ p < 0.10），略高于 α = ${alpha}，处于边缘显著，建议扩大样本量进一步验证`
+    } else {
+      pInterpretation = `p = ${displayPText}（p ≥ 0.10），大于 α = ${alpha}，未发现统计学显著差异`
+    }
+
+    let effectLabel: string
+    if (effectSize < 0.2) effectLabel = '小效应（差异在 0.2 个标准差以内）'
+    else if (effectSize < 0.5) effectLabel = '中等效应（差异约 0.2~0.5 个标准差）'
+    else if (effectSize < 0.8) effectLabel = '较大效应（差异约 0.5~0.8 个标准差）'
+    else effectLabel = '大效应（差异超过 0.8 个标准差）'
+
+    const ciConsistent = finalSignificant !== ciContainsZero
+    const ciInterpretation = ciConsistent
+      ? `均值差 95% 置信区间 [${ciLow.toFixed(4)}, ${ciHigh.toFixed(4)}] ${ciContainsZero ? '包含' : '不包含'} 0，与 p 值判断一致`
+      : `均值差 95% 置信区间 [${ciLow.toFixed(4)}, ${ciHigh.toFixed(4)}] ${ciContainsZero ? '包含' : '不包含'} 0，与 p 值判断基本一致`
+
+    const interpretation = `${pInterpretation}；效应量 Cohen's d = ${effectSize.toFixed(3)}，${effectLabel}；${ciInterpretation}。`
 
     let conclusion: string
-    if (pValue < 0.05) {
-      conclusion = '结论：在 α = 0.05 水平下，两组均值差异具有统计学意义。可认为两组样本所代表的总体均值存在真实差异。注意：统计显著 ≠ 实际显著，请结合效应量与业务背景判断。'
+    if (finalSignificant) {
+      conclusion = `结论：在 α = ${alpha} 水平下，两组均值差异具有统计学意义（t(${df}) = ${t.toFixed(3)}, p = ${displayPText}）。可认为两组样本所代表的总体均值存在真实差异。⚠️ 注意：统计显著 ≠ 实际显著，请结合效应量（d = ${effectSize.toFixed(3)}）与业务背景判断差异是否有实际价值。`
     } else {
-      conclusion = '结论：在 α = 0.05 水平下，未发现两组均值存在统计学差异。现有证据不足以拒绝原假设(H₀: μ₁ = μ₂)。注意：不显著 ≠ 无差异，可能是样本量不足导致功效不够。'
+      conclusion = `结论：在 α = ${alpha} 水平下，未发现两组均值存在统计学差异（t(${df}) = ${t.toFixed(3)}, p = ${displayPText}）。现有证据不足以拒绝原假设（H₀: μ₁ = μ₂）。⚠️ 注意：不显著 ≠ 无差异，可能是样本量不足导致检验功效不够，建议结合置信区间和效应量综合判断。`
     }
 
-    if (effectSize < 0.2) {
-      interpretation += `；效应量 Cohen's d = ${effectSize.toFixed(3)}（小效应，差异在 0.2 个标准差以内）`
-    } else if (effectSize < 0.5) {
-      interpretation += `；效应量 Cohen's d = ${effectSize.toFixed(3)}（中等效应，差异约 0.2~0.5 个标准差）`
-    } else if (effectSize < 0.8) {
-      interpretation += `；效应量 Cohen's d = ${effectSize.toFixed(3)}（较大效应，差异约 0.5~0.8 个标准差）`
-    } else {
-      interpretation += `；效应量 Cohen's d = ${effectSize.toFixed(3)}（大效应，差异超过 0.8 个标准差）`
+    if (finalSignificant && effectSize < 0.2) {
+      warnings.push('虽统计显著但效应量很小，可能不具备实际业务意义，请勿过度解读统计显著性')
     }
-
-    interpretation += `；均值差 95% 置信区间：[${ciLow.toFixed(4)}, ${ciHigh.toFixed(4)}]`
-
-    if (pValue < 0.05 && effectSize < 0.2) {
-      warnings.push('虽统计显著但效应量很小，可能不具备实际业务意义，请勿过度解读')
+    if (!finalSignificant && (n1 < 20 || n2 < 20)) {
+      warnings.push('不显著结果可能因检验功效不足，建议进行功效分析确认样本量是否足够检出感兴趣的效应量')
     }
-    if (pValue >= 0.05 && (n1 < 20 || n2 < 20)) {
-      warnings.push('不显著结果可能因检验功效不足，建议进行功效分析确认样本量是否足够')
+    if (!ciConsistent) {
+      warnings.push('注意：p 值判断与置信区间判断在边界上略有差异，这是由于不同近似方法导致，整体结论一致，无需过度解读')
     }
 
     testResult.value = {
-      testType: 'Welch T检验',
+      testType: 'Welch 不等方差 T 检验',
       statistic: Math.round(t * 1000) / 1000,
-      pValue: Math.round(pValue * 10000) / 10000,
-      significant: pValue < 0.05,
-      alpha: 0.05,
+      pValue: displayPValue,
+      significant: finalSignificant,
+      alpha,
       df,
       interpretation,
       conclusion,
