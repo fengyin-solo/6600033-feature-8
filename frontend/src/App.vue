@@ -56,11 +56,65 @@
             </div>
           </div>
           <button @click="runTest" class="px-4 py-1.5 bg-purple-600 hover:bg-purple-500 rounded text-sm">执行T检验</button>
-          <div v-if="store.testResult" class="mt-3 grid grid-cols-4 gap-3 text-sm">
-            <div class="bg-slate-900 rounded p-2 text-center"><div class="text-xs text-slate-500 mb-1">统计量 t</div><div class="text-cyan-400 font-bold font-mono">{{ store.testResult.statistic }}</div></div>
-            <div class="bg-slate-900 rounded p-2 text-center"><div class="text-xs text-slate-500 mb-1">p 值</div><div class="font-bold font-mono" :class="store.testResult.significant ? 'text-red-400' : 'text-green-400'">{{ store.testResult.pValue }}</div></div>
-            <div class="bg-slate-900 rounded p-2 text-center"><div class="text-xs text-slate-500 mb-1">自由度 df</div><div class="text-slate-300 font-mono">{{ store.testResult.df }}</div></div>
-            <div class="bg-slate-900 rounded p-2 text-center"><div class="text-xs text-slate-500 mb-1">显著性</div><div class="text-xs font-bold" :class="store.testResult.significant ? 'text-red-400' : 'text-green-400'">{{ store.testResult.significant ? '显著(p<0.05)' : '不显著' }}</div></div>
+          <div v-if="store.testResult" class="mt-4 space-y-3">
+            <div class="grid grid-cols-4 gap-3 text-sm">
+              <div class="bg-slate-900 rounded p-2 text-center"><div class="text-xs text-slate-500 mb-1">统计量 t</div><div class="text-cyan-400 font-bold font-mono">{{ store.testResult.statistic }}</div></div>
+              <div class="bg-slate-900 rounded p-2 text-center"><div class="text-xs text-slate-500 mb-1">p 值</div><div class="font-bold font-mono" :class="store.testResult.significant ? 'text-red-400' : 'text-green-400'">{{ store.testResult.pValue }}</div></div>
+              <div class="bg-slate-900 rounded p-2 text-center"><div class="text-xs text-slate-500 mb-1">自由度 df</div><div class="text-slate-300 font-mono">{{ store.testResult.df }}</div></div>
+              <div class="bg-slate-900 rounded p-2 text-center"><div class="text-xs text-slate-500 mb-1">显著性</div><div class="text-xs font-bold" :class="store.testResult.significant ? 'text-red-400' : 'text-green-400'">{{ store.testResult.significant ? '显著(p<0.05)' : '不显著' }}</div></div>
+            </div>
+            <div v-if="store.testResult.groupStats" class="grid grid-cols-2 gap-3 text-sm">
+              <div class="bg-slate-900 rounded p-3">
+                <div class="text-xs text-slate-500 mb-2 font-bold">组 A 描述统计</div>
+                <div class="grid grid-cols-3 gap-2 text-xs">
+                  <div><span class="text-slate-500">n</span> <span class="text-slate-200 font-mono">{{ store.testResult.groupStats.n1 }}</span></div>
+                  <div><span class="text-slate-500">均值</span> <span class="text-cyan-300 font-mono">{{ store.testResult.groupStats.mean1 }}</span></div>
+                  <div><span class="text-slate-500">SD</span> <span class="text-slate-300 font-mono">{{ store.testResult.groupStats.sd1 }}</span></div>
+                </div>
+              </div>
+              <div class="bg-slate-900 rounded p-3">
+                <div class="text-xs text-slate-500 mb-2 font-bold">组 B 描述统计</div>
+                <div class="grid grid-cols-3 gap-2 text-xs">
+                  <div><span class="text-slate-500">n</span> <span class="text-slate-200 font-mono">{{ store.testResult.groupStats.n2 }}</span></div>
+                  <div><span class="text-slate-500">均值</span> <span class="text-cyan-300 font-mono">{{ store.testResult.groupStats.mean2 }}</span></div>
+                  <div><span class="text-slate-500">SD</span> <span class="text-slate-300 font-mono">{{ store.testResult.groupStats.sd2 }}</span></div>
+                </div>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3 text-sm">
+              <div class="bg-slate-900 rounded p-3">
+                <div class="text-xs text-slate-500 mb-1">效应量 Cohen's d</div>
+                <div class="text-purple-300 font-bold font-mono text-base">{{ store.testResult.effectSize }}</div>
+                <div class="text-xs text-slate-500 mt-1">
+                  < 0.2 小 / 0.2-0.5 中 / 0.5-0.8 大 / > 0.8 很大
+                </div>
+              </div>
+              <div class="bg-slate-900 rounded p-3">
+                <div class="text-xs text-slate-500 mb-1">均值差 95% 置信区间</div>
+                <div class="text-purple-300 font-bold font-mono text-base">[{{ store.testResult.ci?.[0] }}, {{ store.testResult.ci?.[1] }}]</div>
+                <div class="text-xs text-slate-500 mt-1">
+                  区间不包含 0 则在 α=0.05 水平显著
+                </div>
+              </div>
+            </div>
+            <div class="bg-slate-900/60 rounded p-3 border-l-4 border-cyan-500">
+              <div class="text-xs font-bold text-cyan-400 mb-1">📊 结果解读</div>
+              <div class="text-sm text-slate-300 leading-relaxed">{{ store.testResult.interpretation }}</div>
+            </div>
+            <div :class="['rounded p-3 border-l-4', store.testResult.significant ? 'bg-red-900/20 border-red-500' : 'bg-green-900/20 border-green-500']">
+              <div :class="['text-xs font-bold mb-1', store.testResult.significant ? 'text-red-400' : 'text-green-400']">
+                {{ store.testResult.significant ? '⚠️ 结论提醒' : '✅ 结论提醒' }}
+              </div>
+              <div class="text-sm text-slate-300 leading-relaxed">{{ store.testResult.conclusion }}</div>
+            </div>
+            <div v-if="store.testResult.warnings.length > 0" class="bg-yellow-900/20 rounded p-3 border-l-4 border-yellow-500">
+              <div class="text-xs font-bold text-yellow-400 mb-2">⚠️ 注意事项</div>
+              <ul class="space-y-1">
+                <li v-for="(w, i) in store.testResult.warnings" :key="i" class="text-sm text-slate-300 leading-relaxed flex gap-2">
+                  <span class="text-yellow-400 flex-shrink-0">•</span><span>{{ w }}</span>
+                </li>
+              </ul>
+            </div>
           </div>
         </div>
       </div>
